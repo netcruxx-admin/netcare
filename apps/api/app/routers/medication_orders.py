@@ -63,7 +63,7 @@ def list_medication_orders(
         )
     query = query.order_by(models.MedicationOrder.ordered_at.desc())
     rows = paginate(query, response, params.limit, params.offset).all()
-    return [_enrich(db, tenant_id, o) for o in rows]
+    return _enrich_many(db, tenant_id, rows)
 
 
 @router.post("", response_model=schemas.MedicationOrderOut, status_code=status.HTTP_201_CREATED)
@@ -404,42 +404,75 @@ def _get_doctor_id(db: Session, user: models.User, tenant_id: str) -> str:
 
 
 def _enrich(db: Session, tenant_id: str, order: models.MedicationOrder) -> schemas.MedicationOrderOut:
-    """Resolve patient_name, doctor_name, unit_price, and already_billed for list rendering."""
-    result = schemas.MedicationOrderOut.model_validate(order)
-    # Patient name
-    pat = scoped(db, models.Patient, tenant_id).filter(models.Patient.id == order.patient_id).first()
-    if pat:
-        result.patient_phone = pat.phone or ""
-        u = db.query(models.User).filter(models.User.id == pat.user_id).first()
-        if u:
-            result.patient_name = u.name
-    # Doctor name
-    doc = scoped(db, models.Doctor, tenant_id).filter(models.Doctor.id == order.doctor_id).first()
-    if doc:
-        u = db.query(models.User).filter(models.User.id == doc.user_id).first()
-        if u:
-            result.doctor_name = u.name
-    if order.administered_by:
-        u = db.query(models.User).filter(models.User.id == order.administered_by).first()
-        if u:
-            result.administered_by_name = u.name
+    return _enrich_many(db, tenant_id, [order])[0]
+
+
+def _enrich_many(
+    db: Session, tenant_id: str, orders: list[models.MedicationOrder]
+) -> list[schemas.MedicationOrderOut]:
+    """Resolve patient_name, doctor_name, unit_price, and already_billed for list rendering.
+
+    One query per related table for the whole page, not per order. This used to
+    run up to seven lookups for every row, so 54 orders cost ~325 queries —
+    instant against a local database, and ~50 seconds against a hosted one
+    where every round trip pays the network.
+    """
+    if not orders:
+        return []
+
+    patients = {
+        p.id: p
+        for p in scoped(db, models.Patient, tenant_id)
+        .filter(models.Patient.id.in_({o.patient_id for o in orders}))
+        .all()
+    }
+    doctors = {
+        d.id: d
+        for d in scoped(db, models.Doctor, tenant_id)
+        .filter(models.Doctor.id.in_({o.doctor_id for o in orders}))
+        .all()
+    }
+    user_ids = (
+        {p.user_id for p in patients.values()}
+        | {d.user_id for d in doctors.values()}
+        | {o.administered_by for o in orders if o.administered_by}
+    )
+    names = dict(
+        db.query(models.User.id, models.User.name).filter(models.User.id.in_(user_ids)).all()
+    ) if user_ids else {}
     # Unit price from the medicine catalogue (0 for free-text orders)
-    if order.medicine_id:
-        med = (
-            scoped(db, models.Medicine, tenant_id)
-            .filter(models.Medicine.id == order.medicine_id)
-            .first()
-        )
-        if med:
-            result.unit_price = med.price or 0.0
-    # Whether a pharmacy payment already exists for this order
-    existing_payment = (
-        db.query(models.Payment)
+    medicine_ids = {o.medicine_id for o in orders if o.medicine_id}
+    prices = dict(
+        scoped(db, models.Medicine, tenant_id)
+        .with_entities(models.Medicine.id, models.Medicine.price)
+        .filter(models.Medicine.id.in_(medicine_ids))
+        .all()
+    ) if medicine_ids else {}
+    # Whether a pharmacy payment already exists for each order
+    billed = {
+        order_id
+        for (order_id,) in db.query(models.Payment.medication_order_id)
         .filter(
             models.Payment.hospital_id == tenant_id,
-            models.Payment.medication_order_id == order.id,
+            models.Payment.medication_order_id.in_([o.id for o in orders]),
         )
-        .first()
-    )
-    result.already_billed = existing_payment is not None
-    return result
+        .all()
+    }
+
+    results = []
+    for order in orders:
+        result = schemas.MedicationOrderOut.model_validate(order)
+        pat = patients.get(order.patient_id)
+        if pat:
+            result.patient_phone = pat.phone or ""
+            result.patient_name = names.get(pat.user_id)
+        doc = doctors.get(order.doctor_id)
+        if doc:
+            result.doctor_name = names.get(doc.user_id)
+        if order.administered_by:
+            result.administered_by_name = names.get(order.administered_by)
+        if order.medicine_id in prices:
+            result.unit_price = prices[order.medicine_id] or 0.0
+        result.already_billed = order.id in billed
+        results.append(result)
+    return results

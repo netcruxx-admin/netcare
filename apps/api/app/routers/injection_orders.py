@@ -73,7 +73,7 @@ def list_injection_orders(
         )
     query = query.order_by(models.InjectionOrder.ordered_at.desc())
     rows = paginate(query, response, params.limit, params.offset).all()
-    return [_enrich(db, tenant_id, o) for o in rows]
+    return _enrich_many(db, tenant_id, rows)
 
 
 @router.post("", response_model=schemas.InjectionOrderOut, status_code=status.HTTP_201_CREATED)
@@ -311,30 +311,59 @@ def _caller_doctor_id(db: Session, user: models.User, tenant_id: str) -> str:
 
 
 def _enrich(db: Session, tenant_id: str, order: models.InjectionOrder) -> schemas.InjectionOrderOut:
+    return _enrich_many(db, tenant_id, [order])[0]
+
+
+def _enrich_many(
+    db: Session, tenant_id: str, orders: list[models.InjectionOrder]
+) -> list[schemas.InjectionOrderOut]:
     """Resolve patient/doctor/nurse names and current catalogue stock for the
-    list and queue views."""
-    result = schemas.InjectionOrderOut.model_validate(order)
-    pat = scoped(db, models.Patient, tenant_id).filter(models.Patient.id == order.patient_id).first()
-    if pat:
-        result.patient_phone = pat.phone or ""
-        u = db.query(models.User).filter(models.User.id == pat.user_id).first()
-        if u:
-            result.patient_name = u.name
-    doc = scoped(db, models.Doctor, tenant_id).filter(models.Doctor.id == order.doctor_id).first()
-    if doc:
-        u = db.query(models.User).filter(models.User.id == doc.user_id).first()
-        if u:
-            result.doctor_name = u.name
-    if order.administered_by:
-        u = db.query(models.User).filter(models.User.id == order.administered_by).first()
-        if u:
-            result.administered_by_name = u.name
-    if order.injectable_id:
-        item = (
-            scoped(db, models.Injectable, tenant_id)
-            .filter(models.Injectable.id == order.injectable_id)
-            .first()
-        )
-        if item:
-            result.stock_on_hand = item.stock
-    return result
+    list and queue views — one query per related table for the whole page,
+    not up to six per order (see medication_orders._enrich_many)."""
+    if not orders:
+        return []
+
+    patients = {
+        p.id: p
+        for p in scoped(db, models.Patient, tenant_id)
+        .filter(models.Patient.id.in_({o.patient_id for o in orders}))
+        .all()
+    }
+    doctors = {
+        d.id: d
+        for d in scoped(db, models.Doctor, tenant_id)
+        .filter(models.Doctor.id.in_({o.doctor_id for o in orders}))
+        .all()
+    }
+    user_ids = (
+        {p.user_id for p in patients.values()}
+        | {d.user_id for d in doctors.values()}
+        | {o.administered_by for o in orders if o.administered_by}
+    )
+    names = dict(
+        db.query(models.User.id, models.User.name).filter(models.User.id.in_(user_ids)).all()
+    ) if user_ids else {}
+    injectable_ids = {o.injectable_id for o in orders if o.injectable_id}
+    stock = dict(
+        scoped(db, models.Injectable, tenant_id)
+        .with_entities(models.Injectable.id, models.Injectable.stock)
+        .filter(models.Injectable.id.in_(injectable_ids))
+        .all()
+    ) if injectable_ids else {}
+
+    results = []
+    for order in orders:
+        result = schemas.InjectionOrderOut.model_validate(order)
+        pat = patients.get(order.patient_id)
+        if pat:
+            result.patient_phone = pat.phone or ""
+            result.patient_name = names.get(pat.user_id)
+        doc = doctors.get(order.doctor_id)
+        if doc:
+            result.doctor_name = names.get(doc.user_id)
+        if order.administered_by:
+            result.administered_by_name = names.get(order.administered_by)
+        if order.injectable_id in stock:
+            result.stock_on_hand = stock[order.injectable_id]
+        results.append(result)
+    return results

@@ -31,7 +31,7 @@ def list_movements(
         query = query.filter(models.InventoryMovement.movement_type == movement_type)
     query = query.order_by(models.InventoryMovement.created_at.desc())
     rows = paginate(query, response, params.limit, params.offset).all()
-    return [_enrich(db, tenant_id, m) for m in rows]
+    return _enrich_many(db, tenant_id, rows)
 
 
 @router.get("/low-stock", response_model=list[schemas.MedicineOut])
@@ -117,11 +117,33 @@ def adjust(
 
 
 def _enrich(db: Session, tenant_id: str, m: models.InventoryMovement) -> schemas.InventoryMovementOut:
-    result = schemas.InventoryMovementOut.model_validate(m)
-    med = scoped(db, models.Medicine, tenant_id).filter(models.Medicine.id == m.medicine_id).first()
-    if med:
-        result.medicine_name = med.name
-    u = db.query(models.User).filter(models.User.id == m.performed_by).first()
-    if u:
-        result.performed_by_name = u.name
-    return result
+    return _enrich_many(db, tenant_id, [m])[0]
+
+
+def _enrich_many(
+    db: Session, tenant_id: str, movements: list[models.InventoryMovement]
+) -> list[schemas.InventoryMovementOut]:
+    """Medicine and performer names for a page of ledger rows — two queries for
+    the whole page, not two per row."""
+    if not movements:
+        return []
+    medicine_names = dict(
+        scoped(db, models.Medicine, tenant_id)
+        .with_entities(models.Medicine.id, models.Medicine.name)
+        .filter(models.Medicine.id.in_({m.medicine_id for m in movements}))
+        .all()
+    )
+    performer_names = dict(
+        db.query(models.User.id, models.User.name)
+        .filter(models.User.id.in_({m.performed_by for m in movements}))
+        .all()
+    )
+    results = []
+    for m in movements:
+        result = schemas.InventoryMovementOut.model_validate(m)
+        if m.medicine_id in medicine_names:
+            result.medicine_name = medicine_names[m.medicine_id]
+        if m.performed_by in performer_names:
+            result.performed_by_name = performer_names[m.performed_by]
+        results.append(result)
+    return results
