@@ -54,7 +54,12 @@ export function LabOrdersSection({ testOrders, context, patientId, doctorId, can
   const { data: tests = [] } = useListLabTestsQuery(undefined, { skip: !canOrder });
   const [addError, setAddError] = useState('');
 
-  const colSpan = HEAD.length + (canDelete ? 1 : 0);
+  // The actions column holds the add-row's "+" as well as the cancel button, so
+  // it exists whenever either does — as Prescriptions and Vitals do. Gating it
+  // on delete alone left the add row one cell wider than every other row for
+  // a doctor, who can order but (since deletes became platform-only) not delete.
+  const hasActions = canOrder || canDelete;
+  const colSpan = HEAD.length + (hasActions ? 1 : 0);
 
   const confirmCancel = async () => {
     if (!cancelId) return;
@@ -82,7 +87,7 @@ export function LabOrdersSection({ testOrders, context, patientId, doctorId, can
         <Table>
           <TableHeader>
             <TableRow className="bg-slate-50 border-b border-slate-100">
-              {[...HEAD, ...(canDelete ? ['Actions'] : [])].map((h) => (
+              {[...HEAD, ...(hasActions ? ['Actions'] : [])].map((h) => (
                 <TableHead key={h} className="py-2.5 px-4 text-left text-xs font-semibold text-slate-500">{h}</TableHead>
               ))}
             </TableRow>
@@ -114,15 +119,17 @@ export function LabOrdersSection({ testOrders, context, patientId, doctorId, can
                     <TableCell className="py-3 px-4 whitespace-normal">
                       <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${statusInfo.cls}`}>{statusInfo.label}</span>
                     </TableCell>
-                    {canDelete && (
+                    {hasActions && (
                       <TableCell className="py-2 px-3">
-                        <button
-                          onClick={() => setCancelId(order.id)}
-                          title="Cancel order"
-                          className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded transition"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        {canDelete && (
+                          <button
+                            onClick={() => setCancelId(order.id)}
+                            title="Cancel order"
+                            className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded transition"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </TableCell>
                     )}
                   </TableRow>
