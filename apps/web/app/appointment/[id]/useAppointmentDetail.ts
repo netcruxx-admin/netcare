@@ -16,8 +16,11 @@ import {
   useDeleteAppointmentMutation,
   useGetAppointmentQuery,
   useGetPatientQuery,
+  useListDepartmentsQuery,
   useListInjectionOrdersQuery,
   useListMedicalRecordsQuery,
+  useListSpecialtyEncountersPagedQuery,
+  useListSpecialtyTemplatesQuery,
   useListMedicinesQuery,
   useListPrescriptionsQuery,
   useListTestOrdersQuery,
@@ -37,26 +40,50 @@ export function useAppointmentDetail() {
   const [session] = useState(() => authStorage.getSession());
   const [confirmAction, setConfirmAction] = useState<ConfirmAction>(null);
 
-  const {
-    data: appointment,
-    isLoading: loadingAppointment,
-    error: appointmentError,
-  } = useGetAppointmentQuery(appointmentId, { skip: !appointmentId });
+  const appointmentQ = useGetAppointmentQuery(appointmentId, { skip: !appointmentId });
+  const appointment = appointmentQ.data;
+  const appointmentError = appointmentQ.error;
 
-  // Everything else hangs off the appointment, so it waits for it.
+  // The lists are keyed on the appointment id, which the URL already gives, so
+  // they start alongside the appointment rather than after it — waiting cost a
+  // whole extra round trip before any section could fill. The server scopes
+  // each list itself; an appointment the caller can't see just comes back empty.
+  const noId = !appointmentId;
+  const prescriptionsQ = useListPrescriptionsQuery({ appointmentId }, { skip: noId });
+  const medicalRecordsQ = useListMedicalRecordsQuery({ appointmentId }, { skip: noId });
+  const vitalsQ = useListVitalsQuery({ appointmentId }, { skip: noId });
+  const ordersQ = useListTestOrdersQuery({ appointmentId }, { skip: noId });
+  const injectionOrdersQ = useListInjectionOrdersQuery({ appointmentId }, { skip: noId });
+  const prescriptions = prescriptionsQ.data ?? [];
+  const medicalRecords = medicalRecordsQ.data ?? [];
+  const vitals = vitalsQ.data ?? [];
+  const orders = ordersQ.data ?? [];
+  const injectionOrders = injectionOrdersQ.data ?? [];
+
+  // These genuinely need the appointment's own fields.
   const ready = Boolean(appointment);
-  const { data: patient } = useGetPatientQuery(appointment?.patientId ?? '', { skip: !ready });
-  const { data: prescriptions = [] } = useListPrescriptionsQuery({ appointmentId }, { skip: !ready });
-  const { data: medicalRecords = [] } = useListMedicalRecordsQuery({ appointmentId }, { skip: !ready });
-  const { data: vitals = [] } = useListVitalsQuery({ appointmentId }, { skip: !ready });
-  const { data: orders = [] } = useListTestOrdersQuery({ appointmentId }, { skip: !ready });
-  const { data: injectionOrders = [] } = useListInjectionOrdersQuery({ appointmentId }, { skip: !ready });
+  const patientQ = useGetPatientQuery(appointment?.patientId ?? '', { skip: !ready });
+  const patient = patientQ.data;
   // Only the results belonging to this appointment's orders — the endpoint
   // takes a comma-separated list, so it stays one request.
   const orderIds = orders.map((o) => o.id).join(',');
-  const { data: allResults = [] } = useListTestResultsQuery(
-    { orderId: orderIds },
-    { skip: !ready || !orderIds },
+  const resultsQ = useListTestResultsQuery({ orderId: orderIds }, { skip: !orderIds });
+  const allResults = resultsQ.data ?? [];
+
+  // What the sections below fetch for themselves, requested here with the
+  // same arguments so they share one cache entry: the page's loading state can
+  // then cover them, and a section mounts with its data instead of appearing
+  // (or re-laying itself out) a moment after everything else. Mirrors
+  // useDepartmentFields and SpecialtyVisitSection — keep the arguments in step.
+  const canReadSpecialty = hasPermission(session, 'specialty_encounters.read');
+  const departmentId = appointment?.departmentId;
+  const departmentsQ = useListDepartmentsQuery(undefined, { skip: !departmentId && !canReadSpecialty });
+  const specialty = departmentsQ.data?.find((d) => d.id === departmentId)?.specialty ?? '';
+  const templatesQ = useListSpecialtyTemplatesQuery(undefined, { skip: !canReadSpecialty || !specialty });
+  const hasTemplate = !!templatesQ.data?.some((t) => t.id === specialty);
+  const encounterQ = useListSpecialtyEncountersPagedQuery(
+    { appointmentId, limit: 1 },
+    { skip: !canReadSpecialty || !hasTemplate },
   );
 
   const [updateAppointment] = useUpdateAppointmentMutation();
@@ -149,16 +176,40 @@ export function useAppointmentDetail() {
   const canFollowUp = canManage && appointment?.status === 'completed';
 
   // Only prescribers need the medicine catalog, and only they can read it.
-  const { data: medicines = [] } = useListMedicinesQuery(undefined, { skip: !canManage });
-  const medicineOptions = medicines.map((m) => ({
+  const medicinesQ = useListMedicinesQuery(undefined, { skip: !canManage });
+  const medicineOptions = (medicinesQ.data ?? []).map((m) => ({
     value: m.name,
     label: `${m.name}${m.strength ? ` — ${m.strength}` : ''}`,
   }));
 
+  // First load only: the page holds its loading state until every section has
+  // what it needs, so nothing shifts as requests land one by one. Refetches
+  // after a save keep their data and so never put the page back to loading.
+  // `isUninitialized` covers the render where a query has just been un-skipped
+  // but not yet started — without it the gate opens for one frame between,
+  // say, the orders arriving and their results being requested.
+  const pending = (q: { isLoading: boolean; isUninitialized: boolean }, skipped: boolean) =>
+    !skipped && (q.isLoading || q.isUninitialized);
+  const loading =
+    pending(appointmentQ, noId) ||
+    (!appointmentError && (
+      pending(prescriptionsQ, noId) ||
+      pending(medicalRecordsQ, noId) ||
+      pending(vitalsQ, noId) ||
+      pending(ordersQ, noId) ||
+      pending(injectionOrdersQ, noId) ||
+      pending(patientQ, !ready) ||
+      pending(resultsQ, !orderIds) ||
+      pending(departmentsQ, !departmentId && !canReadSpecialty) ||
+      pending(templatesQ, !canReadSpecialty || !specialty) ||
+      pending(encounterQ, !canReadSpecialty || !hasTemplate) ||
+      pending(medicinesQ, !canManage)
+    ));
+
   return {
     appointmentId,
     session,
-    loading: loadingAppointment,
+    loading,
     error: appointmentError ? 'This appointment is not available to you.' : '',
     details,
     confirmAction,

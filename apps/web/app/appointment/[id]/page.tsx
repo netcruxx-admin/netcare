@@ -76,7 +76,9 @@ export default function AppointmentDetailPage() {
   // show only those fields.
   const fields = useDepartmentFields(details.appointment?.departmentId);
 
-  if (loading) {
+  // The hospital's modules decide which sections exist at all, so they count
+  // as part of the first load too.
+  if (loading || hospital.isLoading) {
     return (
       <Chrome>
         <div className="flex-1 flex items-center justify-center">
