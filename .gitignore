@@ -30,3 +30,6 @@ Thumbs.db
 
 # Local state from other coding assistants
 .commandcode/
+
+# Git worktrees created by Claude Code subagents
+.claude/worktrees/
