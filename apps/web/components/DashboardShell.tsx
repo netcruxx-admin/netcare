@@ -306,8 +306,16 @@ export function DashboardShell({
                  after navigation either way.
 
                  In development it also triggers compilation of each uncompiled
-                 route (~2s cold vs ~25ms warm). */
+                 route (~2s cold vs ~25ms warm).
+
+                 Instead, prefetch the one link the pointer (or keyboard focus)
+                 is on. The route payload still costs 0.6–1s from the CDN in
+                 production, before the screen can even start its own data
+                 fetches, and the gap between hovering and clicking covers most
+                 of that — without the whole-menu storm above. */
               prefetch={false}
+              onMouseEnter={() => router.prefetch(navHref(item.href))}
+              onFocus={() => router.prefetch(navHref(item.href))}
               onClick={() => setOpen(false)}
               className={cn(
                 'flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition',
