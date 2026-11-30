@@ -56,8 +56,10 @@ function endSession() {
   localStorage.removeItem(AUTH_SESSION_KEY);
   // A full navigation rather than a router push: the session is gone, so every
   // cached query in memory is about to 401 too, and reloading is the honest
-  // way to clear them.
-  if (window.location.pathname !== '/') window.location.href = '/';
+  // way to clear them. To sign-in, the same place a deliberate logout lands —
+  // not `/`, which on a hospital subdomain is now a landing page. The check
+  // stops a 401 raised on the login page itself from reloading it in a loop.
+  if (window.location.pathname !== '/login') window.location.href = '/login';
 }
 
 const rawBaseQuery = fetchBaseQuery({

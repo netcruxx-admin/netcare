@@ -222,7 +222,7 @@ export function DashboardShell({
       // Offline, or the session was already gone. Nothing to recover from.
     }
     authStorage.clearSession();
-    router.push('/');
+    router.push('/login');
   };
 
   // The stolen-laptop button: ends every session this person holds, this one
@@ -238,7 +238,7 @@ export function DashboardShell({
       return;
     }
     authStorage.clearSession();
-    router.push('/');
+    router.push('/login');
   };
 
   const SidebarContent = (
