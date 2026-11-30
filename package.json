@@ -11,6 +11,8 @@
     "lint": "npm run lint --prefix apps/web",
     "db:migrate": "node scripts/venv-run.js alembic upgrade head",
     "db:seed": "node scripts/db-seed.js",
+    "db:demo": "node scripts/db-demo.js",
+    "db:demo:reset": "node scripts/db-demo.js --reset",
     "setup": "node scripts/setup.js",
     "test:api": "node scripts/venv-run.js pytest",
     "test": "npm run test:api"
