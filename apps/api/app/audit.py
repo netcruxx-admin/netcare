@@ -46,6 +46,7 @@ from time import perf_counter
 from typing import Optional
 from uuid import uuid4
 
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 
@@ -315,7 +316,7 @@ class AuditMiddleware(BaseHTTPMiddleware):
                 # most worth having a record of.
                 event.path = _route_template(request) or event.path
                 _subject_from_path(request, event)
-                _persist(event, 500, "error")
+                await run_in_threadpool(_persist, event, 500, "error")
                 raise
 
             event.path = _route_template(request) or event.path
@@ -331,7 +332,12 @@ class AuditMiddleware(BaseHTTPMiddleware):
                     outcome = "failed"
                 else:
                     outcome = "success"
-                _persist(event, status_code, outcome)
+                # Still written before the response leaves, but on a worker
+                # thread: `_persist` is a blocking insert + commit, and run
+                # directly in this async method it froze the event loop for
+                # every concurrent request — a dashboard's parallel API calls
+                # queued behind each other's audit writes.
+                await run_in_threadpool(_persist, event, status_code, outcome)
 
             # Lets support correlate a user's report with the exact trail rows.
             response.headers["X-Request-Id"] = event.request_id
