@@ -2694,6 +2694,7 @@ export const {
   useLazyListPatientsPagedQuery,
   useGetPatientQuery,
   useGetPatientByUserQuery,
+  useLazyGetPatientByUserQuery,
   useUpdatePatientMutation,
   useDeletePatientMutation,
   useGetPatientAppointmentsQuery,
