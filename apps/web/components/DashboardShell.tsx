@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { LogOut, Menu, ShieldCheck, X, Search } from 'lucide-react';
+import { LogOut, Menu, MonitorSmartphone, ShieldCheck, X, Search } from 'lucide-react';
 import Image from 'next/image';
 import { authStorage } from '@/lib/auth';
 import { currentSubdomain } from '@/lib/tenant';
@@ -23,6 +23,7 @@ import {
   useListConsentPurposesQuery,
   useListConsentsQuery,
   useListHospitalsQuery,
+  useLogoutAllMutation,
   useLogoutMutation,
   useMeQuery,
 } from '@/store/api';
@@ -58,6 +59,7 @@ export function DashboardShell({
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const [logoutMutation] = useLogoutMutation();
+  const [logoutAllMutation, { isLoading: loggingOutAll }] = useLogoutAllMutation();
   const [open, setOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
   // Read the session synchronously so the sidebar is correct on the very first
@@ -223,6 +225,22 @@ export function DashboardShell({
     router.push('/');
   };
 
+  // The stolen-laptop button: ends every session this person holds, this one
+  // included. Unlike a plain logout, a failed call must NOT clear the local
+  // session — that would tell them their other devices are signed out when
+  // the server never heard the request.
+  const handleLogoutAll = async () => {
+    if (!window.confirm('Sign out on every device, including this one?')) return;
+    try {
+      await logoutAllMutation().unwrap();
+    } catch {
+      window.alert('Could not reach the server, so your other devices are still signed in. Please try again.');
+      return;
+    }
+    authStorage.clearSession();
+    router.push('/');
+  };
+
   const SidebarContent = (
     <>
       <div className="flex items-center gap-3 px-6 h-16 border-b border-slate-100">
@@ -322,6 +340,14 @@ export function DashboardShell({
         >
           <LogOut className="w-5 h-5 shrink-0" />
           Logout
+        </button>
+        <button
+          onClick={handleLogoutAll}
+          disabled={loggingOutAll}
+          className="w-full flex items-center gap-3 px-3 py-2 rounded-lg text-xs font-medium text-slate-500 hover:bg-slate-50 hover:text-red-600 transition disabled:opacity-50"
+        >
+          <MonitorSmartphone className="w-4 h-4 shrink-0" />
+          {loggingOutAll ? 'Signing out…' : 'Sign out everywhere'}
         </button>
       </div>
     </>
