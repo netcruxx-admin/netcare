@@ -1,14 +1,15 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Calendar, Shield, Users, Heart, CalendarClock, ClipboardList, CreditCard, Stethoscope, Settings, Clock } from 'lucide-react';
 import Image from 'next/image';
 import { useActiveHospital } from '@/hooks/useActiveHospital';
 import { currentSubdomain } from '@/lib/tenant';
 import { SandboxedHtmlFrame } from '@/components/SandboxedHtmlFrame';
+import { HospitalLandingPage } from '@/components/hospitals/HospitalLandingPage';
 import { Button } from '@/components/ui/button';
+import { Spinner } from '@/components/ui/spinner';
 
 /**
  * The platform's own marketing page — netcare.co.in itself, never a hospital
@@ -248,8 +249,10 @@ function PlatformLandingPage() {
 
 /**
  * The real page. Decides between the platform's own marketing page and a
- * hospital subdomain's admin-authored one — the root domain (netcare.co.in)
- * always gets the former, untouched.
+ * hospital subdomain's page — the root domain (netcare.co.in) always gets the
+ * former, untouched. A subdomain gets its admin-authored HTML in a sandboxed
+ * frame when it has some, and the default branded `HospitalLandingPage`
+ * otherwise (it used to get a redirect to /login, behind a blank screen).
  *
  * `isHospitalSubdomain` is deferred through a mount effect rather than
  * computed straight from `currentSubdomain()` in render, for the same reason
@@ -260,7 +263,6 @@ function PlatformLandingPage() {
  * discard the server-rendered tree on hydration.
  */
 export default function Page() {
-  const router = useRouter();
   const [isHospitalSubdomain, setIsHospitalSubdomain] = useState(false);
   useEffect(() => {
     setIsHospitalSubdomain(!!currentSubdomain());
@@ -268,26 +270,28 @@ export default function Page() {
 
   const hospital = useActiveHospital();
 
-  // No custom landing page for this hospital yet: send visitors straight to
-  // sign-in rather than showing them nothing.
-  useEffect(() => {
-    if (isHospitalSubdomain && !hospital.isLoading && hospital.name && !hospital.landingPageHtml) {
-      router.replace('/login');
-    }
-  }, [isHospitalSubdomain, hospital.isLoading, hospital.name, hospital.landingPageHtml, router]);
-
   if (!isHospitalSubdomain) {
     return <PlatformLandingPage />;
   }
 
-  if (hospital.isLoading || !hospital.name) {
-    // Matches the server's blank-until-resolved output — no flash of the
-    // platform page, the iframe, or anything else before we know which one
-    // this subdomain actually gets.
-    return <div className="min-h-screen bg-white" />;
+  if (hospital.isLoading) {
+    // Nothing tenant-specific is known yet — not the name, not whether this
+    // subdomain has its own page — so show that we are waiting rather than
+    // guess at the platform page, the iframe or the default.
+    return <Spinner variant="page" className="bg-white" />;
   }
 
-  if (hospital.landingPageHtml) {
+  if (!hospital.name) {
+    // Done loading with no hospital: the config request failed — an unknown
+    // subdomain (404), or the API is unreachable. This used to fall through
+    // to a bare white div forever, because the old sign-in redirect only
+    // fired once a name had arrived.
+    return <HospitalUnavailable />;
+  }
+
+  // Whitespace is not a page: an admin who cleared the textarea down to a
+  // newline should get the default, not an empty frame.
+  if (hospital.landingPageHtml.trim()) {
     return (
       <SandboxedHtmlFrame
         html={hospital.landingPageHtml}
@@ -297,6 +301,28 @@ export default function Page() {
     );
   }
 
-  // Redirecting (see the effect above) — nothing to render in the meantime.
-  return <div className="min-h-screen bg-white" />;
+  return <HospitalLandingPage hospital={hospital} />;
+}
+
+/** A subdomain whose hospital config could not be loaded. Deliberately says
+ *  nothing about *why* — "no such hospital" and "server down" look the same to
+ *  a visitor, and naming which one it is would confirm whether a subdomain
+ *  exists to anyone probing for them. */
+function HospitalUnavailable() {
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-cyan-50 via-white to-teal-50 flex items-center justify-center px-4">
+      <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl p-8 space-y-6 border border-cyan-100 text-center">
+        <Image src="/logo/logo-full.png" alt="NetCare" width={80} height={80} className="w-20 h-20 object-contain mx-auto" />
+        <div className="space-y-2">
+          <h1 className="text-2xl font-bold text-slate-900">This page isn&apos;t available</h1>
+          <p className="text-slate-600 text-sm">
+            We couldn&apos;t load this hospital&apos;s page. Check the address, or try again in a moment.
+          </p>
+        </div>
+        <Button variant="brand" className="w-full" onClick={() => window.location.reload()}>
+          Try again
+        </Button>
+      </div>
+    </div>
+  );
 }

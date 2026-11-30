@@ -281,7 +281,8 @@ export interface HospitalPublicConfig {
    *  platform mark. */
   logoUrl: string;
   /** A complete, hospital-authored HTML page for their subdomain's `/`.
-   *  Empty means the subdomain has none yet — `/` sends visitors to `/login`.
+   *  Empty (or whitespace) means the subdomain has none yet — `/` shows the
+   *  default branded page, `components/hospitals/HospitalLandingPage.tsx`.
    *  Render with `SandboxedHtmlFrame`, never `dangerouslySetInnerHTML`
    *  directly — see that component for why. */
   landingPageHtml: string;

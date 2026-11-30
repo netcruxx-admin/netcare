@@ -904,7 +904,7 @@ export function HospitalSettings({ session }: RoleViewProps) {
                   <Section
                     icon={Globe}
                     title="Landing page"
-                    blurb={`Write the complete page shown at ${hospital?.subdomain ? `${hospital.subdomain}.` : 'your subdomain.'}netcare.co.in — this replaces the sign-in redirect visitors get today. Include your own link to /login (or /register) so people can still reach it.`}
+                    blurb={`Write the complete page shown at ${hospital?.subdomain ? `${hospital.subdomain}.` : 'your subdomain.'}netcare.co.in — this replaces the default page (your name, logo and colours, with Sign In and Register) visitors get when this is left empty. Include your own link to /login (or /register) so people can still reach it.`}
                   >
                     <div className="space-y-3">
                       <FormField name="landingPageHtml" label="Page HTML" as="textarea" rows={14} placeholder='<a href="/login" target="_top">Sign In</a>' />

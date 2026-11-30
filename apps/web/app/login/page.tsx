@@ -5,12 +5,13 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { useFormik, FormikProvider } from 'formik';
 import * as Yup from 'yup';
-import { Mail, Lock, AlertCircle, CheckCircle, KeyRound, CalendarClock, ShieldCheck, HeartPulse } from 'lucide-react';
+import { Mail, Lock, AlertCircle, CheckCircle, KeyRound } from 'lucide-react';
 import Image from 'next/image';
 import { authStorage } from '@/lib/auth';
 import { looksLikePhone } from '@/lib/contactMethod';
 import { resolveHomePath } from '@/lib/roles';
 import { FormField } from '@/components/form/FormField';
+import { HospitalHighlights } from '@/components/hospitals/HospitalHighlights';
 import { useGetCurrentHospitalQuery, useLoginMutation } from '@/store/api';
 import { currentSubdomain } from '@/lib/tenant';
 import { Spinner } from '@/components/ui/spinner';
@@ -174,25 +175,8 @@ function LoginForm() {
                 </span>
               </h1>
               {hospital?.tagline && <p className="text-lg text-slate-600">{hospital.tagline}</p>}
-              <div className="space-y-4 pt-2">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-lg bg-cyan-100 flex items-center justify-center shrink-0">
-                    <CalendarClock className="w-5 h-5 text-cyan-600" />
-                  </div>
-                  <p className="text-slate-600 text-sm">Appointments, prescriptions and lab results in one place</p>
-                </div>
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-lg bg-teal-100 flex items-center justify-center shrink-0">
-                    <ShieldCheck className="w-5 h-5 text-teal-600" />
-                  </div>
-                  <p className="text-slate-600 text-sm">Your records are private to {hospitalName} alone</p>
-                </div>
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-lg bg-cyan-100 flex items-center justify-center shrink-0">
-                    <HeartPulse className="w-5 h-5 text-cyan-600" />
-                  </div>
-                  <p className="text-slate-600 text-sm">Built for the whole care team, front desk to doctor</p>
-                </div>
+              <div className="pt-2">
+                <HospitalHighlights hospitalName={hospitalName} />
               </div>
             </div>
           )}
