@@ -7,12 +7,6 @@
  * locked to their own record rather than offered as a picker, mirroring how
  * a patient's own id is locked (not offered) in the booking flow's own-scope
  * case.
- *
- * Someone who may register patients (users.manage or patients.manage — the
- * same pair POST /users accepts) can also admit a patient who is not on the
- * books yet: the form takes just what an account needs, registers it, then
- * admits it. Everything else on the record can be filled in from the patient
- * chart afterwards.
  */
 
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -21,65 +15,22 @@ import * as Yup from 'yup';
 import { AlertCircle, Hospital } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiError } from '@/lib/apiError';
-import { hasPermission } from '@/lib/auth';
-import { requireEmailOrPhone } from '@/lib/contactMethod';
-import { doctorRole, patientRole, permissionScope } from '@/lib/roles';
+import { doctorRole, permissionScope } from '@/lib/roles';
 import type { RoleViewProps } from '@/components/RoleView';
 import { DashboardShell } from '@/components/DashboardShell';
 import { FormField } from '@/components/form/FormField';
-import { PhoneField, withPrefix } from '@/components/form/PhoneField';
-import {
-  GENDER_OPTIONS,
-  emptyPatientProfile,
-  patientProfilePayload,
-} from '@/components/patients/patientProfile';
 import { Spinner } from '@/components/ui/spinner';
-import { cn } from '@/lib/utils';
 import {
   useCreateAdmissionMutation,
-  useCreateUserMutation,
   useGetDoctorByUserQuery,
-  useLazyGetPatientByUserQuery,
   useListBedsPagedQuery,
   useListDoctorsQuery,
   useListPatientsQuery,
   useListWardsPagedQuery,
 } from '@/store/api';
 
-type PatientMode = 'existing' | 'new';
-
-// The fields an account cannot be created without — the same rules
-// AddPatientModal applies at the counter: a name, a way to sign in (email or
-// phone), and a date of birth.
-const newPatientSchema = Yup.object({
-  name: Yup.string().trim().required('Full name is required'),
-  email: requireEmailOrPhone(Yup.string().trim().email('Enter a valid email')),
-  phone: Yup.string().test('phone', 'Enter a valid 10-digit mobile number', (v) => !v || /^\d{10}$/.test(v)),
-  dateOfBirth: Yup.string().required('Date of birth is required'),
-  gender: Yup.string(),
-});
-
-const emptyNewPatient = { name: '', email: '', phone: '', dateOfBirth: '', gender: '' };
-
-/** Staff-created accounts are flagged must-change-password by the server, so
- *  this is only ever a placeholder: nobody is told it, and the patient gets a
- *  real one through Users → Reset password if they want the portal. Random
- *  rather than a shared default, so an unclaimed account can't be guessed into. */
-function temporaryPassword(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(18));
-  return btoa(String.fromCharCode(...bytes)).replace(/[^A-Za-z0-9]/g, '').slice(0, 20) + 'a1';
-}
-
 const admitSchema = Yup.object({
-  patientMode: Yup.string().oneOf(['existing', 'new']).required(),
-  patientId: Yup.string().when('patientMode', {
-    is: 'existing',
-    then: (schema) => schema.required('Select a patient'),
-  }),
-  newPatient: Yup.object().when('patientMode', {
-    is: 'new',
-    then: () => newPatientSchema,
-  }),
+  patientId: Yup.string().required('Select a patient'),
   doctorId: Yup.string().required('Select the admitting doctor'),
   // Ward is a picker-level filter only — the API takes bed_id alone and
   // derives the ward from it, so the two can never be sent disagreeing.
@@ -124,12 +75,6 @@ export function AdmitPatientForm({ session }: RoleViewProps) {
   });
   const vacantBeds = bedPage?.items ?? [];
   const [createAdmission] = useCreateAdmissionMutation();
-  const [createUser] = useCreateUserMutation();
-  const [getPatientByUser] = useLazyGetPatientByUserQuery();
-  // The two grants POST /users accepts for a patient account. A role without
-  // either (a doctor, typically) still admits existing patients as before.
-  const canRegisterPatient =
-    hasPermission(session, 'users.manage') || hasPermission(session, 'patients.manage');
 
   const patientOptions = patients.map((p) => ({
     value: p.id,
@@ -175,9 +120,7 @@ export function AdmitPatientForm({ session }: RoleViewProps) {
         ) : (
           <Formik
             initialValues={{
-              patientMode: 'existing' as PatientMode,
               patientId: preselectedPatientId,
-              newPatient: emptyNewPatient,
               doctorId: isOwnScope ? ownDoctor?.id ?? '' : '',
               wardId: '',
               bedId: '',
@@ -188,54 +131,13 @@ export function AdmitPatientForm({ session }: RoleViewProps) {
             }}
             enableReinitialize
             validationSchema={admitSchema}
-            onSubmit={async (values, { setSubmitting, setStatus, setFieldValue }) => {
+            onSubmit={async (values, { setSubmitting, setStatus }) => {
               // wardId is deliberately not sent: AdmissionCreate takes bed_id
-              // and reads the ward off the bed. The patient fields are this
-              // form's own and never reach the admission either.
-              const {
-                advanceAmount,
-                wardId: _wardId,
-                patientMode,
-                newPatient,
-                patientId: chosenPatientId,
-                ...rest
-              } = values;
-              let patientId = chosenPatientId;
-              if (patientMode === 'new') {
-                try {
-                  const user = await createUser({
-                    name: newPatient.name.trim(),
-                    email: newPatient.email.trim(),
-                    phone: withPrefix(newPatient.phone),
-                    password: temporaryPassword(),
-                    role: patientRole,
-                    ...patientProfilePayload({
-                      ...emptyPatientProfile,
-                      dateOfBirth: newPatient.dateOfBirth,
-                      gender: newPatient.gender,
-                    }),
-                  }).unwrap();
-                  // POST /users answers with the account; the admission needs
-                  // the patient record that was created alongside it.
-                  patientId = (await getPatientByUser(user.id).unwrap()).id;
-                } catch (err) {
-                  setStatus(apiError(err, 'Could not register the patient'));
-                  setSubmitting(false);
-                  return;
-                }
-                // The patient exists from here on, whatever happens to the
-                // admission. Switch the form over to them so that fixing a
-                // problem below and pressing Admit again admits this patient
-                // instead of registering a duplicate.
-                await setFieldValue('patientId', patientId, false);
-                await setFieldValue('patientMode', 'existing', false);
-                await setFieldValue('newPatient', emptyNewPatient, false);
-                toast.success(`${newPatient.name.trim()} registered`);
-              }
+              // and reads the ward off the bed.
+              const { advanceAmount, wardId: _wardId, ...rest } = values;
               try {
                 const admission = await createAdmission({
                   ...rest,
-                  patientId,
                   // Only ever sent on an advance stay: the API refuses a stray
                   // amount on a credit one rather than ignoring it.
                   ...(values.billingMode === 'advance'
@@ -264,67 +166,14 @@ export function AdmitPatientForm({ session }: RoleViewProps) {
                   </p>
                 )}
 
-                {canRegisterPatient && (
-                  <div>
-                    <span className="block text-sm font-medium text-slate-700 mb-1">Patient</span>
-                    <div role="radiogroup" aria-label="Patient" className="inline-flex rounded-lg border border-slate-200 p-0.5 bg-slate-50">
-                      {([
-                        ['existing', 'Existing patient'],
-                        ['new', 'New patient'],
-                      ] as const).map(([mode, label]) => (
-                        <button
-                          key={mode}
-                          type="button"
-                          role="radio"
-                          aria-checked={values.patientMode === mode}
-                          onClick={() => setFieldValue('patientMode', mode)}
-                          className={cn(
-                            'px-3 py-1.5 text-sm font-medium rounded-md transition',
-                            values.patientMode === mode
-                              ? 'bg-white text-slate-900 shadow-sm'
-                              : 'text-slate-500 hover:text-slate-700',
-                          )}
-                        >
-                          {label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {values.patientMode === 'new' ? (
-                  <fieldset className="space-y-4 rounded-lg border border-slate-200 p-4">
-                    <legend className="px-1 text-xs font-semibold text-slate-500 uppercase tracking-wide">
-                      Register the patient
-                    </legend>
-                    <div className="grid sm:grid-cols-2 gap-4">
-                      <FormField name="newPatient.name" label="Full Name" placeholder="e.g. Anita Desai" required />
-                      <PhoneField name="newPatient.phone" label="Phone" />
-                      <FormField name="newPatient.email" label="Email" type="email" placeholder="patient@email.com" />
-                      <FormField name="newPatient.dateOfBirth" label="Date of Birth" type="date" required />
-                      <FormField
-                        name="newPatient.gender"
-                        label="Gender"
-                        as="select"
-                        placeholder="Select…"
-                        options={GENDER_OPTIONS}
-                      />
-                    </div>
-                    <p className="text-xs text-slate-500">
-                      An email or a phone number is needed. Address, allergies, next of kin and
-                      the rest can be added from the patient&apos;s chart after admission.
-                    </p>
-                  </fieldset>
-                ) : (
-                  <FormField
-                    name="patientId"
-                    label={canRegisterPatient ? 'Existing patient' : 'Patient'}
-                    as="select"
-                    placeholder="Select a patient"
-                    options={patientOptions}
-                    required
-                  />
-                )}
+                <FormField
+                  name="patientId"
+                  label="Patient"
+                  as="select"
+                  placeholder="Select a patient"
+                  options={patientOptions}
+                  required
+                />
 
                 {isOwnScope ? (
                   <div>
