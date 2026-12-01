@@ -154,16 +154,16 @@ _LICENCES = [
 ]
 
 _DOCTORS = [
-    ("General Medicine", "Dr. Ananya Iyer", "MBBS, MD (General Medicine)", "Internal Medicine", 12),
-    ("Cardiology", "Dr. Rohan Mehta", "MBBS, MD (Medicine), DM (Cardiology)", "Interventional Cardiology", 15),
-    ("Orthopedics", "Dr. Vikram Singh", "MBBS, MS (Orthopedics)", "Joint Replacement", 11),
-    ("Obstetrics & Gynecology", "Dr. Priya Nair", "MBBS, DGO, DNB (ObGyn)", "High-Risk Pregnancy", 14),
-    ("Pediatrics", "Dr. Kavita Rao", "MBBS, MD (Pediatrics)", "Neonatology", 10),
-    ("Dermatology", "Dr. Suresh Menon", "MBBS, MD (Dermatology)", "Clinical Dermatology", 9),
-    ("ENT", "Dr. Arjun Kapoor", "MBBS, MS (ENT)", "Otology", 8),
-    ("Ophthalmology", "Dr. Meera Pillai", "MBBS, MS (Ophthalmology)", "Cataract & Refractive", 13),
-    ("Emergency", "Dr. Farhan Khan", "MBBS, MEM", "Emergency Medicine", 7),
-    ("Radiology", "Dr. Neha Shah", "MBBS, MD (Radiology)", "Cross-sectional Imaging", 10),
+    ("General Medicine", "Ananya Iyer", "MBBS, MD (General Medicine)", "Internal Medicine", 12),
+    ("Cardiology", "Rohan Mehta", "MBBS, MD (Medicine), DM (Cardiology)", "Interventional Cardiology", 15),
+    ("Orthopedics", "Vikram Singh", "MBBS, MS (Orthopedics)", "Joint Replacement", 11),
+    ("Obstetrics & Gynecology", "Priya Nair", "MBBS, DGO, DNB (ObGyn)", "High-Risk Pregnancy", 14),
+    ("Pediatrics", "Kavita Rao", "MBBS, MD (Pediatrics)", "Neonatology", 10),
+    ("Dermatology", "Suresh Menon", "MBBS, MD (Dermatology)", "Clinical Dermatology", 9),
+    ("ENT", "Arjun Kapoor", "MBBS, MS (ENT)", "Otology", 8),
+    ("Ophthalmology", "Meera Pillai", "MBBS, MS (Ophthalmology)", "Cataract & Refractive", 13),
+    ("Emergency", "Farhan Khan", "MBBS, MEM", "Emergency Medicine", 7),
+    ("Radiology", "Neha Shah", "MBBS, MD (Radiology)", "Cross-sectional Imaging", 10),
 ]
 
 _PATIENTS = [
