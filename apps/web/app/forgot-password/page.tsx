@@ -7,8 +7,9 @@ import { useFormik, FormikProvider } from 'formik';
 import * as Yup from 'yup';
 import { Mail, AlertCircle, CheckCircle, ArrowLeft } from 'lucide-react';
 import { FormField } from '@/components/form/FormField';
-import { useForgotPasswordMutation, useGetCurrentHospitalQuery } from '@/store/api';
-import { currentSubdomain } from '@/lib/tenant';
+import { useForgotPasswordMutation } from '@/store/api';
+import { useActiveHospital } from '@/hooks/useActiveHospital';
+import { BrandGate } from '@/components/BrandGate';
 import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 
@@ -17,13 +18,22 @@ const schema = Yup.object({
 });
 
 export default function ForgotPasswordPage() {
-  const isHospitalSubdomain = !!currentSubdomain();
-  const { data: hospital } = useGetCurrentHospitalQuery(undefined, { skip: !isHospitalSubdomain });
+  return (
+    <BrandGate>
+      <ForgotPasswordContent />
+    </BrandGate>
+  );
+}
+
+function ForgotPasswordContent() {
+  // Cached-first (useActiveHospital) behind BrandGate, so the hospital's
+  // name and logo are there on the first frame instead of NetCare's first.
+  const hospital = useActiveHospital();
   const [forgotPassword] = useForgotPasswordMutation();
   const [sent, setSent] = useState(false);
   const [error, setError] = useState('');
 
-  const hospitalName = hospital?.name ?? 'NetCare';
+  const hospitalName = hospital.name || 'NetCare';
 
   const formik = useFormik({
     initialValues: { email: '' },
@@ -48,7 +58,7 @@ export default function ForgotPasswordPage() {
       <div className="bg-white shadow-md border-b-2 border-cyan-100">
         <div className="max-w-6xl mx-auto px-6 py-2 flex items-center gap-3">
           <Link href="/login" className="hover:opacity-80 transition">
-            {hospital?.logoUrl ? (
+            {hospital.logoUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={hospital.logoUrl} alt={hospitalName} className="w-20 h-20 object-contain" />
             ) : (

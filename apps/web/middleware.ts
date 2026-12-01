@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
+import { tenantLabelFromHost } from '@/lib/tenant';
 
 // Keep in sync with platformOnlyPaths in lib/roles.ts.
 // Inlined here to avoid pulling lucide-react icons into the edge runtime.
@@ -19,46 +20,25 @@ const platformOnlyPaths = [
 // refuse a tenant admin anyway. What this adds is that the URL stops *looking*
 // like it belongs to the hospital.
 
-/** Hosts with no tenant subdomain, however many labels they carry.
- *
- *  `localhost` and bare IPs are the development cases. The apex and `www` are
- *  the platform's own front door — the operator signs in there, and there is no
- *  hospital called "www".
- */
-const NON_TENANT_LABELS = new Set(['localhost', 'www']);
-
-/** The tenant label of a request host, or null when there is not one.
- *
- *  Deliberately host-shaped rather than domain-specific: `hospA.netcare.co.in`,
- *  `hospA.localhost` and a preview host all resolve the same way, so nothing
- *  here needs to know what the production domain is. That also means this file
- *  does not have to change when the domain does.
- *
- *  Mirrors `currentSubdomain()` in lib/tenant.ts and `_subdomain_label()` in the
- *  API's tenancy.py. Three copies exist because they run in three places —
- *  middleware, browser, server — and all three must agree.
- */
-function tenantLabel(host: string): string | null {
-  const hostname = host.split(':')[0].toLowerCase();
-  const parts = hostname.split('.');
-  // A single label is the bare host: "localhost", or an internal hostname.
-  if (parts.length < 2) return null;
-  // A raw IP has no subdomain to read.
-  if (/^\d+$/.test(parts[parts.length - 1])) return null;
-  const label = parts[0];
-  if (!label || NON_TENANT_LABELS.has(label)) return null;
-  // `netcare.co.in` is the apex, not a tenant called "netcare". An apex on a
-  // multi-part public suffix has three labels and no subdomain, so the only way
-  // to tell it from `hospA.netcare.in` is to know the apex — hence the env var,
-  // which is the one piece of deployment knowledge this cannot infer.
-  const apex = process.env.NEXT_PUBLIC_ROOT_DOMAIN?.toLowerCase();
-  if (apex && hostname === apex) return null;
-  return label;
-}
+/** Where a hospital subdomain's `/` is served from. See the rewrite below. */
+const HOSPITAL_HOME = '/hospital-home';
 
 export function middleware(request: NextRequest) {
-  const subdomain = tenantLabel(request.headers.get('host') ?? '');
+  // The same function the browser uses (lib/tenant.ts), so this and the page
+  // can never disagree about whether a host is a hospital.
+  const subdomain = tenantLabelFromHost(request.headers.get('host') ?? '');
   const { pathname } = request.nextUrl;
+
+  // `/` is the platform's marketing page, prerendered once for every host. On
+  // a hospital subdomain that meant the platform page painted first and was
+  // swapped for the hospital's a moment later. Serving the hospital's own
+  // route instead (same URL in the address bar) means its first frame is the
+  // hospital's loader, never somebody else's page.
+  if (subdomain && pathname === '/') {
+    const url = request.nextUrl.clone();
+    url.pathname = HOSPITAL_HOME;
+    return NextResponse.rewrite(url);
+  }
 
   const isPlatformPath = platformOnlyPaths.some(
     (p) => pathname === p || pathname.startsWith(`${p}/`),

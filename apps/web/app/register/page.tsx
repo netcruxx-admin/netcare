@@ -5,13 +5,24 @@ import { FormikProvider } from 'formik';
 import { AlertCircle, CheckCircle } from 'lucide-react';
 import Image from 'next/image';
 import { useActiveHospital } from '@/hooks/useActiveHospital';
+import { BrandGate } from '@/components/BrandGate';
 import { useRegistration } from './useRegistration';
 import { HospitalStep } from './steps/HospitalStep';
 import { AccountStep } from './steps/AccountStep';
 import { ConsentStep } from './steps/ConsentStep';
 import { DetailsStep } from './steps/DetailsStep';
 
+// Held behind BrandGate so it paints as the right hospital from its first frame
+// rather than in the platform's colours and switching once the config lands.
 export default function RegisterPage() {
+  return (
+    <BrandGate>
+      <RegisterContent />
+    </BrandGate>
+  );
+}
+
+function RegisterContent() {
   const hospital = useActiveHospital();
   const {
     step,

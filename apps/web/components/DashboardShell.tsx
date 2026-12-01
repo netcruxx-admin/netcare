@@ -6,8 +6,8 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { LogOut, Menu, MonitorSmartphone, ShieldCheck, X, Search } from 'lucide-react';
 import Image from 'next/image';
 import { authStorage } from '@/lib/auth';
-import { currentSubdomain } from '@/lib/tenant';
-import { hospitalThemeCache } from '@/lib/hospitalTheme';
+import { useActiveHospital } from '@/hooks/useActiveHospital';
+import { BrandGate } from '@/components/BrandGate';
 import type { HospitalModules } from '@/lib/types';
 import {
   doctorRole,
@@ -19,7 +19,6 @@ import {
   type PermissionGrant,
 } from '@/lib/roles';
 import {
-  useGetCurrentHospitalQuery,
   useListConsentPurposesQuery,
   useListConsentsQuery,
   useListHospitalsQuery,
@@ -33,14 +32,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { Button, brandGradient } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
-export function DashboardShell({
-  role,
-  userName,
-  title,
-  subtitle,
-  loading,
-  children,
-}: {
+interface DashboardShellProps {
   /** Role code of the signed-in user; drives the sidebar via the route table. */
   role: string;
   userName: string;
@@ -54,7 +46,30 @@ export function DashboardShell({
   loading?: boolean;
   /** Optional: a shell that is only ever `loading` has nothing to wrap. */
   children?: React.ReactNode;
-}) {
+}
+
+/**
+ * Held behind BrandGate: the sidebar wears the hospital's name, logo and
+ * colours, and painting it in the platform's defaults first made the whole
+ * dashboard re-colour and re-flow once the config arrived. A browser that has
+ * seen this hospital before renders straight from its cached config.
+ */
+export function DashboardShell(props: DashboardShellProps) {
+  return (
+    <BrandGate>
+      <DashboardShellContent {...props} />
+    </BrandGate>
+  );
+}
+
+function DashboardShellContent({
+  role,
+  userName,
+  title,
+  subtitle,
+  loading,
+  children,
+}: DashboardShellProps) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -67,14 +82,6 @@ export function DashboardShell({
   const [storedSession] = useState(() => authStorage.getSession());
   const storedGrants: PermissionGrant[] | undefined = storedSession?.permissions;
 
-  // Same idea for the tenant's brand colours: read whatever this browser last
-  // saw for this subdomain synchronously, so the first frame already paints
-  // in it instead of the generic default while GET /hospitals/current is
-  // still in flight — see lib/hospitalTheme.ts.
-  const subdomain = currentSubdomain();
-  const [cachedTheme] = useState(() =>
-    role === superadminRole ? null : hospitalThemeCache.get(subdomain),
-  );
 
   // Live permissions from the server. Refetched when the cached copy is older
   // than 30s or the window refocuses, so a revoked permission leaves the sidebar
@@ -93,27 +100,28 @@ export function DashboardShell({
     router.push(`${pathname}?${params.toString()}`);
   };
 
-  // Active tenant branding from the real backend (skipped for superadmin).
-  const { data: hospitalData, isLoading: hospitalLoading } = useGetCurrentHospitalQuery(undefined, { skip: role === superadminRole });
+  // Active tenant branding: this browser's cached config first, the live one
+  // once it lands (see useActiveHospital). Nothing to fetch on the platform
+  // host, where the superadmin works.
+  const activeHospital = useActiveHospital();
   const hospital = role === superadminRole
     // The platform wordmark is our own: navy → teal, exactly as "Net"/"Care" render in the logo.
     // The platform console is ours; a tenant's logo would be wrong here even
     // when one is selected in the ?h= picker.
     ? { id: '', name: 'NetCare Platform', logoUrl: '', theme: { primary: '#00346e', primaryDark: '#019695' }, modules: {} as Partial<HospitalModules> }
     : {
-      id: hospitalData?.id ?? '',
-      name: hospitalData?.name ?? '…',
-      logoUrl: hospitalData?.logoUrl ?? '',
+      id: activeHospital.id,
+      // Empty only when the config could not be loaded and was never cached.
+      name: activeHospital.name || 'NetCare',
+      logoUrl: activeHospital.logoUrl,
       theme: {
-        // Live value once fetched; the cached one from a previous visit while
-        // that fetch is still in flight; the logo's blue → teal only for a
-        // tenant neither has ever supplied a colour for.
-        primary: (hospitalData?.theme as Record<string, string>)?.primary ?? cachedTheme?.primary ?? '#00509f',
-        primaryDark: (hospitalData?.theme as Record<string, string>)?.primaryDark ?? cachedTheme?.primaryDark ?? '#019695',
+        // The logo's blue → teal only for a tenant that never picked a colour.
+        primary: (activeHospital.theme as Record<string, string>)?.primary ?? '#00509f',
+        primaryDark: (activeHospital.theme as Record<string, string>)?.primaryDark ?? '#019695',
       },
       // The backend returns whichever modules this tenant has; anything
       // missing counts as disabled rather than being asserted into existence.
-      modules: (hospitalData?.modules ?? {}) as Partial<HospitalModules>,
+      modules: (activeHospital.modules ?? {}) as Partial<HospitalModules>,
     };
 
   // Paint the active tenant's brand colours so each hospital looks distinct.
@@ -131,16 +139,6 @@ export function DashboardShell({
     backgroundClip: 'text',
     color: 'transparent',
   } as React.CSSProperties;
-
-  // Once the live theme lands, cache it so the *next* visit to this
-  // subdomain paints it immediately instead of the cachedTheme fallback (or
-  // the generic default) above.
-  useEffect(() => {
-    const live = hospitalData?.theme as Record<string, string> | undefined;
-    if (role !== superadminRole && live?.primary && live?.primaryDark) {
-      hospitalThemeCache.set(subdomain, { primary: live.primary, primaryDark: live.primaryDark });
-    }
-  }, [role, subdomain, hospitalData?.theme]);
 
   // Cmd/Ctrl+K opens the command palette.
   useEffect(() => {
@@ -170,13 +168,10 @@ export function DashboardShell({
 
   const consentGateActive = missingRequiredConsents.length > 0 && pathname !== '/dashboard/profile';
 
-  // Enabled modules come from the real hospital config fetched from the backend.
-  // While the hospital data is still loading, treat all modules as enabled so
-  // permission-gated routes appear immediately from stored grants — otherwise
-  // the sidebar shows only non-module-gated routes until the fetch resolves.
-  const modules = hospitalLoading ? Object.fromEntries(
-    ['anc', 'lab', 'pharmacy', 'nursing', 'telemedicine', 'payments', 'medicalRecords'].map((k) => [k, true])
-  ) as Partial<HospitalModules> : hospital.modules;
+  // Enabled modules come from the hospital config — cached or live; BrandGate
+  // means this never renders before one of them is known, so the sidebar is
+  // filtered by the real modules from its first frame.
+  const modules = hospital.modules;
 
   // What this user is clinically for. Pregnancies and Newborns are hidden from
   // patients the care doesn't apply to, which needs their appointments' care
@@ -259,7 +254,16 @@ export function DashboardShell({
           <Image src="/logo/logo-icon.png" alt="Logo" width={50} height={50} className="w-12 h-12 object-contain shrink-0" />
         )}
         <div className="min-w-0">
-          <Link href="/dashboard" style={brandText} className="font-bold leading-tight">
+          {/* The header is a fixed h-16 so its border lines up with the top
+              bar beside it, and an unbounded name ("NetCare Multi-Speciality
+              Hospital") wrapped to three lines and spilled out of the top.
+              Two lines at most, the rest ellipsed, the full name on hover. */}
+          <Link
+            href="/dashboard"
+            style={brandText}
+            title={hospital.name}
+            className="block line-clamp-2 break-words text-[15px] font-bold leading-tight"
+          >
             {hospital.name}
           </Link>
           <p className="text-xs text-slate-500 truncate">{role === doctorRole && specialtyText ? specialtyText : portalTitleForRole(role)}</p>

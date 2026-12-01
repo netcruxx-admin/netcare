@@ -7,6 +7,7 @@ import { ChangePasswordForm } from '@/components/auth/ChangePasswordForm';
 import { authStorage } from '@/lib/auth';
 import { resolveHomePath } from '@/lib/roles';
 import { useActiveHospital } from '@/hooks/useActiveHospital';
+import { BrandGate } from '@/components/BrandGate';
 
 // The forced first change.
 //
@@ -15,6 +16,14 @@ import { useActiveHospital } from '@/hooks/useActiveHospital';
 // replaced — so rendering the dashboard around this form would fill the screen
 // with failed requests behind it.
 export default function ChangePasswordPage() {
+  return (
+    <BrandGate>
+      <ChangePasswordContent />
+    </BrandGate>
+  );
+}
+
+function ChangePasswordContent() {
   const router = useRouter();
   const hospital = useActiveHospital();
   const [ready, setReady] = useState(false);

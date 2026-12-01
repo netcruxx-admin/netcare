@@ -17,13 +17,22 @@
 
 /** The subdomain label of the current URL, or null on the bare host / SSR.
  *
- *  Mirrors `tenantLabel()` in middleware.ts and `_subdomain_label()` in the
- *  API's tenancy.py — three copies because they run in three places, and all
- *  three must agree about what counts as a tenant.
+ *  Mirrors `_subdomain_label()` in the API's tenancy.py — two copies because
+ *  they run in two places, and both must agree about what counts as a tenant.
+ *  The middleware uses `tenantLabelFromHost` below rather than its own copy:
+ *  it decides which page `/` serves, and a disagreement with this function
+ *  would serve one page and then render the other.
  */
 export function currentSubdomain(): string | null {
   if (typeof window === 'undefined') return null;
-  const host = window.location.hostname.toLowerCase(); // "hospa.netcare.co.in"
+  return tenantLabelFromHost(window.location.hostname);
+}
+
+/** The tenant label for a hostname ("hospa.netcare.co.in" → "hospa"), or null
+ *  for the bare host, an IP, the apex, `localhost` or `www`. A port, if any,
+ *  is ignored. Pure, so the edge middleware can share it. */
+export function tenantLabelFromHost(hostname: string): string | null {
+  const host = hostname.split(':')[0].toLowerCase(); // "hospa.netcare.co.in"
   const parts = host.split('.');
   // A single label is the bare host: "localhost", or an internal hostname.
   if (parts.length < 2) return null;

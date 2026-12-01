@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { useFormik, FormikProvider } from 'formik';
@@ -12,8 +12,9 @@ import { looksLikePhone } from '@/lib/contactMethod';
 import { resolveHomePath } from '@/lib/roles';
 import { FormField } from '@/components/form/FormField';
 import { HospitalHighlights } from '@/components/hospitals/HospitalHighlights';
-import { useGetCurrentHospitalQuery, useLoginMutation } from '@/store/api';
-import { currentSubdomain } from '@/lib/tenant';
+import { useLoginMutation } from '@/store/api';
+import { useActiveHospital } from '@/hooks/useActiveHospital';
+import { BrandGate, BrandLoader } from '@/components/BrandGate';
 import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 
@@ -27,54 +28,25 @@ const loginSchema = Yup.object({
   password: Yup.string().required('Password is required'),
 });
 
-/** The page's own frame, shown for the instant before the client subtree
- *  hydrates. Matching the real layout rather than showing a spinner keeps the
- *  header and card from jumping into place under the user. */
-function LoginFallback() {
-  return (
-    <div className="min-h-screen bg-gradient-to-br from-cyan-50 via-white to-teal-50 flex flex-col">
-      <div className="bg-white shadow-md border-b-2 border-cyan-100">
-        <div className="max-w-6xl mx-auto px-6 py-2 flex items-center gap-3">
-          <Image src="/logo/logo-full.png" alt="NetCare" width={80} height={80} className="w-20 h-20 object-contain" />
-        </div>
-      </div>
-      <div className="flex-1 flex items-center justify-center px-6 py-12">
-        <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl p-8 space-y-8 border border-cyan-100">
-          <div className="text-center">
-            <h2 className="text-3xl font-bold bg-gradient-to-r from-cyan-600 to-brand-teal bg-clip-text text-transparent">Sign In</h2>
-            <p className="text-slate-600 mt-2">Loading…</p>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const justRegistered = searchParams.get('registered') === '1';
   const justReset = searchParams.get('reset') === '1';
-  // currentSubdomain() reads window.location and is null during SSR by
-  // design (see tenant.ts) — computing it straight in render would make the
-  // server's "no subdomain" answer disagree with the client's real one on the
-  // very first paint. Resolving it after mount keeps the hydrated output
-  // matching the server, at the cost of one frame as a platform login before
-  // it settles on a hospital subdomain.
-  const [isHospitalSubdomain, setIsHospitalSubdomain] = useState(false);
-  useEffect(() => {
-    setIsHospitalSubdomain(!!currentSubdomain());
-  }, []);
-  const { data: hospital } = useGetCurrentHospitalQuery(undefined, { skip: !isHospitalSubdomain });
+  // Cached-first (see useActiveHospital), and BrandGate below holds the page
+  // until it is known, so this renders as the right hospital — or as the
+  // platform login — from its first frame instead of switching over.
+  const hospital = useActiveHospital();
+  const isHospitalSubdomain = hospital.isTenant;
   const [loginMutation, { isLoading }] = useLoginMutation();
   const [error, setError] = useState('');
 
   // Same mechanism DashboardShell uses to paint a tenant's brand colors on
   // the dashboard: set the CSS vars .hospital-branded reads, which remaps
   // every cyan-*/teal-* utility already used on this page to that hospital's
-  // own colors instead of the platform default. Falls back to the platform
-  // default while the real theme is still in flight, so there's no flash.
-  const theme = hospital?.theme as Record<string, string> | undefined;
+  // own colors instead of the platform default (kept only for a hospital whose
+  // config could not be loaded at all).
+  const theme = hospital.theme as Record<string, string> | undefined;
   const brandVars = isHospitalSubdomain
     ? ({
         '--brand-primary': theme?.primary ?? '#00509f',
@@ -82,7 +54,7 @@ function LoginForm() {
       } as React.CSSProperties)
     : undefined;
 
-  const hospitalName = hospital?.name ?? 'NetCare';
+  const hospitalName = hospital.name || 'NetCare';
 
   const formik = useFormik({
     initialValues: { identifier: '', password: '' },
@@ -146,7 +118,7 @@ function LoginForm() {
           <Link href="/" className="hover:opacity-80 transition">
             {/* A hospital's own mark, before anyone has signed in — which is
                 why GET /hospitals/current carries the logo and is public. */}
-            {hospital?.logoUrl ? (
+            {hospital.logoUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={hospital.logoUrl}
@@ -174,7 +146,7 @@ function LoginForm() {
                   {hospitalName}
                 </span>
               </h1>
-              {hospital?.tagline && <p className="text-lg text-slate-600">{hospital.tagline}</p>}
+              {hospital.tagline && <p className="text-lg text-slate-600">{hospital.tagline}</p>}
               <div className="pt-2">
                 <HospitalHighlights hospitalName={hospitalName} />
               </div>
@@ -266,13 +238,16 @@ function LoginForm() {
 
 // `useSearchParams` opts the subtree into client-side rendering, and Next
 // refuses to prerender a page that reaches for it without a boundary — which
-// failed the production build outright, not just this page. The fallback is the
-// page's own chrome rather than a spinner, so the form appearing is the only
-// thing that changes when hydration lands.
+// failed the production build outright, not just this page. The fallback is
+// the same loader BrandGate shows: the page used to fall back to the
+// *platform's* chrome, which on a hospital subdomain was exactly the wrong
+// page flashing first.
 export default function LoginPage() {
   return (
-    <Suspense fallback={<LoginFallback />}>
-      <LoginForm />
-    </Suspense>
+    <BrandGate>
+      <Suspense fallback={<BrandLoader />}>
+        <LoginForm />
+      </Suspense>
+    </BrandGate>
   );
 }

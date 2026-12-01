@@ -8,8 +8,9 @@ import { useFormik, FormikProvider } from 'formik';
 import * as Yup from 'yup';
 import { Lock, AlertCircle, CheckCircle } from 'lucide-react';
 import { FormField } from '@/components/form/FormField';
-import { useResetPasswordMutation, useGetCurrentHospitalQuery } from '@/store/api';
-import { currentSubdomain } from '@/lib/tenant';
+import { useResetPasswordMutation } from '@/store/api';
+import { useActiveHospital } from '@/hooks/useActiveHospital';
+import { BrandGate, BrandLoader } from '@/components/BrandGate';
 import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 
@@ -27,13 +28,14 @@ function ResetPasswordForm() {
   const searchParams = useSearchParams();
   const token = searchParams.get('token') ?? '';
 
-  const isHospitalSubdomain = !!currentSubdomain();
-  const { data: hospital } = useGetCurrentHospitalQuery(undefined, { skip: !isHospitalSubdomain });
+  // Cached-first (useActiveHospital) behind BrandGate, so the hospital's
+  // name and logo are there on the first frame instead of NetCare's first.
+  const hospital = useActiveHospital();
   const [resetPassword] = useResetPasswordMutation();
   const [done, setDone] = useState(false);
   const [error, setError] = useState('');
 
-  const hospitalName = hospital?.name ?? 'NetCare';
+  const hospitalName = hospital.name || 'NetCare';
 
   const formik = useFormik({
     initialValues: { newPassword: '', confirmPassword: '' },
@@ -65,7 +67,7 @@ function ResetPasswordForm() {
       <div className="bg-white shadow-md border-b-2 border-cyan-100">
         <div className="max-w-6xl mx-auto px-6 py-2 flex items-center gap-3">
           <Link href="/login" className="hover:opacity-80 transition">
-            {hospital?.logoUrl ? (
+            {hospital.logoUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={hospital.logoUrl} alt={hospitalName} className="w-20 h-20 object-contain" />
             ) : (
@@ -157,33 +159,14 @@ function ResetPasswordForm() {
   );
 }
 
-function ResetPasswordFallback() {
-  return (
-    <div className="min-h-screen bg-gradient-to-br from-cyan-50 via-white to-teal-50 flex flex-col">
-      <div className="bg-white shadow-md border-b-2 border-cyan-100">
-        <div className="max-w-6xl mx-auto px-6 py-2">
-          <Image src="/logo/logo-full.png" alt="NetCare" width={80} height={80} className="w-20 h-20 object-contain" />
-        </div>
-      </div>
-      <div className="flex-1 flex items-center justify-center">
-        <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl p-8 border border-cyan-100">
-          <div className="text-center">
-            <h2 className="text-3xl font-bold bg-gradient-to-r from-cyan-600 to-brand-teal bg-clip-text text-transparent">
-              Set new password
-            </h2>
-            <p className="text-slate-600 mt-2">Loading…</p>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// useSearchParams requires a Suspense boundary (same pattern as login/page.tsx).
+// useSearchParams requires a Suspense boundary (same pattern as login/page.tsx),
+// and its fallback is the branding loader for the same reason as there.
 export default function ResetPasswordPage() {
   return (
-    <Suspense fallback={<ResetPasswordFallback />}>
-      <ResetPasswordForm />
-    </Suspense>
+    <BrandGate>
+      <Suspense fallback={<BrandLoader />}>
+        <ResetPasswordForm />
+      </Suspense>
+    </BrandGate>
   );
 }

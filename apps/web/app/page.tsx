@@ -1,15 +1,11 @@
 'use client';
 
-import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Calendar, Shield, Users, Heart, CalendarClock, ClipboardList, CreditCard, Stethoscope, Settings, Clock } from 'lucide-react';
 import Image from 'next/image';
 import { useActiveHospital } from '@/hooks/useActiveHospital';
-import { currentSubdomain } from '@/lib/tenant';
-import { SandboxedHtmlFrame } from '@/components/SandboxedHtmlFrame';
-import { HospitalLandingPage } from '@/components/hospitals/HospitalLandingPage';
+import { TenantHome } from '@/components/hospitals/TenantHome';
 import { Button } from '@/components/ui/button';
-import { Spinner } from '@/components/ui/spinner';
 
 /**
  * The platform's own marketing page — netcare.co.in itself, never a hospital
@@ -248,81 +244,16 @@ function PlatformLandingPage() {
 }
 
 /**
- * The real page. Decides between the platform's own marketing page and a
- * hospital subdomain's page — the root domain (netcare.co.in) always gets the
- * former, untouched. A subdomain gets its admin-authored HTML in a sandboxed
- * frame when it has some, and the default branded `HospitalLandingPage`
- * otherwise (it used to get a redirect to /login, behind a blank screen).
+ * The platform's front door. A hospital subdomain's `/` never reaches this:
+ * middleware.ts serves /hospital-home for it instead, so the first frame there
+ * is the hospital's, not this marketing page. The tenant branch below is only a
+ * fallback in case that rewrite ever does not run.
  *
- * `isHospitalSubdomain` is deferred through a mount effect rather than
- * computed straight from `currentSubdomain()` in render, for the same reason
- * `login/page.tsx` already does this: `currentSubdomain()` reads
- * `window.location` and is null during SSR by design (see lib/tenant.ts), so
- * branching on it directly would make the server's "no subdomain" answer
- * disagree with a real hospital subdomain's client-side one and React would
- * discard the server-rendered tree on hydration.
+ * `isTenant` comes from useActiveHospital, which is false during the server
+ * render and hydration, so the prerendered HTML is always this page and
+ * hydration never disagrees with it.
  */
 export default function Page() {
-  const [isHospitalSubdomain, setIsHospitalSubdomain] = useState(false);
-  useEffect(() => {
-    setIsHospitalSubdomain(!!currentSubdomain());
-  }, []);
-
-  const hospital = useActiveHospital();
-
-  if (!isHospitalSubdomain) {
-    return <PlatformLandingPage />;
-  }
-
-  if (hospital.isLoading) {
-    // Nothing tenant-specific is known yet — not the name, not whether this
-    // subdomain has its own page — so show that we are waiting rather than
-    // guess at the platform page, the iframe or the default.
-    return <Spinner variant="page" className="bg-white" />;
-  }
-
-  if (!hospital.name) {
-    // Done loading with no hospital: the config request failed — an unknown
-    // subdomain (404), or the API is unreachable. This used to fall through
-    // to a bare white div forever, because the old sign-in redirect only
-    // fired once a name had arrived.
-    return <HospitalUnavailable />;
-  }
-
-  // Whitespace is not a page: an admin who cleared the textarea down to a
-  // newline should get the default, not an empty frame.
-  if (hospital.landingPageHtml.trim()) {
-    return (
-      <SandboxedHtmlFrame
-        html={hospital.landingPageHtml}
-        title={hospital.name}
-        className="block w-full h-screen border-0"
-      />
-    );
-  }
-
-  return <HospitalLandingPage hospital={hospital} />;
-}
-
-/** A subdomain whose hospital config could not be loaded. Deliberately says
- *  nothing about *why* — "no such hospital" and "server down" look the same to
- *  a visitor, and naming which one it is would confirm whether a subdomain
- *  exists to anyone probing for them. */
-function HospitalUnavailable() {
-  return (
-    <div className="min-h-screen bg-gradient-to-br from-cyan-50 via-white to-teal-50 flex items-center justify-center px-4">
-      <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl p-8 space-y-6 border border-cyan-100 text-center">
-        <Image src="/logo/logo-full.png" alt="NetCare" width={80} height={80} className="w-20 h-20 object-contain mx-auto" />
-        <div className="space-y-2">
-          <h1 className="text-2xl font-bold text-slate-900">This page isn&apos;t available</h1>
-          <p className="text-slate-600 text-sm">
-            We couldn&apos;t load this hospital&apos;s page. Check the address, or try again in a moment.
-          </p>
-        </div>
-        <Button variant="brand" className="w-full" onClick={() => window.location.reload()}>
-          Try again
-        </Button>
-      </div>
-    </div>
-  );
+  const { isTenant } = useActiveHospital();
+  return isTenant ? <TenantHome /> : <PlatformLandingPage />;
 }
